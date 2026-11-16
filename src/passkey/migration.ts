@@ -254,6 +254,20 @@ export interface MigrateResult {
   success: boolean;
 }
 
+/** The whole error chain in one line, for logs. API keys in URLs are masked. */
+function describeError(e: any): string {
+  const parts: string[] = [];
+  for (let cur = e, i = 0; cur && i < 6; cur = cur.cause, i++) {
+    const bits = [cur.name, cur.code, cur.shortMessage ?? cur.message, cur.details, cur.data ? JSON.stringify(cur.data) : ""].filter(Boolean).map(String);
+    parts.push(bits.join(" | "));
+  }
+  return parts
+    .join(" <- ")
+    .replace(/(apikey=|api_key=|key=)[^&\s"]+/gi, "$1***")
+    .replace(/\/v[0-9]\/[A-Za-z0-9_-]{20,}/g, "/v*/***")
+    .slice(0, 1500);
+}
+
 export async function migrateSafe(p: MigrateParams): Promise<MigrateResult> {
   assertCapability(p.chainId, "signerFactory");
   if (p.passkeys.length === 0) throw new PasskeyError("VALIDATION_ERROR", "passkeys must not be empty");
@@ -303,6 +317,7 @@ export async function migrateSafe(p: MigrateParams): Promise<MigrateResult> {
       sponsored = true;
     } catch (e: any) {
       console.warn(`[migrate] chain ${p.chainId}: sponsorship unavailable (${e?.shortMessage ?? e?.message}); trying native gas`);
+      console.warn(`[migrate] chain ${p.chainId}: sponsorship error detail: ${describeError(e)}`);
     }
   }
   if (!op) {
