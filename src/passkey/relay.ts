@@ -159,6 +159,41 @@ export interface SubmitResult {
   transactionHash: Hex | null;
   success: boolean;
   status: "confirmed" | "failed" | "pending";
+  /**
+   * Realised gas, straight from the EntryPoint's UserOperationEvent.
+   *
+   * `actualGasCostWei` is what the operation actually cost in native wei —
+   * the canonical number whoever paid (the Safe, a token paymaster, or a
+   * sponsor) was charged. Decimal strings, not bigint, so the value survives
+   * JSON on the way back to the backend.
+   *
+   * Both are ADDITIVE and optional: absent on a `pending` result (no receipt
+   * yet) and on the test-only direct relay. No existing caller has to change.
+   */
+  actualGasCostWei?: string;
+  actualGasUsed?: string;
+}
+
+/**
+ * Pull realised gas off whatever reported it — a bundler UserOperationReceipt
+ * or the EntryPoint's UserOperationEvent args. Both expose `actualGasCost` /
+ * `actualGasUsed` as bigint; we hand them on as decimal strings so they
+ * survive JSON.
+ *
+ * Returns {} when the source has neither, which is why both fields on
+ * SubmitResult are optional: a `pending` submit has no receipt to read.
+ */
+export function gasFieldsFrom(
+  source: unknown
+): { actualGasCostWei?: string; actualGasUsed?: string } {
+  if (!source || typeof source !== "object") return {};
+  const s = source as Record<string, unknown>;
+  const out: { actualGasCostWei?: string; actualGasUsed?: string } = {};
+  const cost = s.actualGasCost;
+  const used = s.actualGasUsed;
+  if (cost !== undefined && cost !== null && cost !== "") out.actualGasCostWei = String(cost);
+  if (used !== undefined && used !== null && used !== "") out.actualGasUsed = String(used);
+  return out;
 }
 
 export async function submitUserOp(params: {
@@ -199,7 +234,13 @@ export async function submitUserOp(params: {
     const events = parseEventLogs({ abi: entryPoint07Abi, logs: receipt.logs, eventName: "UserOperationEvent" });
     const ev = events.find((e) => (e.args as any).userOpHash === userOpHash);
     const success = receipt.status === "success" && !!ev && (ev.args as any).success === true;
-    return { userOpHash, transactionHash: txHash, success, status: success ? "confirmed" : "failed" };
+    return {
+      userOpHash,
+      transactionHash: txHash,
+      success,
+      status: success ? "confirmed" : "failed",
+      ...gasFieldsFrom(ev?.args),
+    };
   }
 
   const { bundlerUrl } = bundlerConfig(chainId);
@@ -220,6 +261,7 @@ export async function submitUserOp(params: {
       transactionHash: receipt.receipt.transactionHash,
       success: receipt.success,
       status: receipt.success ? "confirmed" : "failed",
+      ...gasFieldsFrom(receipt),
     };
   } catch {
     // Receipt timeout isn't fatal — the op may still land; caller can poll.
