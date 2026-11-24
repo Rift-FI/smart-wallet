@@ -188,3 +188,55 @@ describe("buildGasPlan", () => {
     expect(plan.paymasterContext).toBeUndefined();
   });
 });
+
+/**
+ * `native` means no paymaster: the Safe pays its own gas in the chain's own
+ * coin. It was implemented and unreachable — the relay handled it, migration
+ * used it internally, and parseGasSpec rejected it, so no caller could ask.
+ *
+ * It is the right mode for sending the chain's coin. Someone sending ETH
+ * holds ETH by definition, so the Safe can pay for itself; charging USDC
+ * instead demands a second balance they may not have, and sponsoring it
+ * means Rift funds a transaction the user can fund perfectly well.
+ */
+describe("native gas mode", () => {
+  it("is accepted, and carries markup like any other mode", () => {
+    expect(parseGasSpec({ mode: "native" })).toEqual({ mode: "native", markup: {} });
+    expect(parseGasSpec({ mode: "native", projectMarkupBps: 25 })).toEqual({
+      mode: "native",
+      markup: { projectMarkupBps: 25 },
+    });
+  });
+
+  it("still refuses a mode nobody implements", () => {
+    expect(() => parseGasSpec({ mode: "free" })).toThrow(/sponsored.*token.*native/i);
+  });
+
+  it("takes no paymaster — that is the whole point", async () => {
+    const plan = await buildGasPlan({
+      gas: { mode: "native", markup: {} },
+      chainId: 8453,
+      client: clientWithAllowance(0n),
+      safe: SAFE,
+      userCalls: [transfer(1n)],
+      quoteToken: async () => {
+        throw new Error("native mode must never quote a paymaster token");
+      },
+    });
+    expect(plan.paymasterContext).toBeUndefined();
+    expect(plan.celoPaymaster).toBeFalsy();
+  });
+
+  it("does not let a caller dodge the Rift fee by choosing it", async () => {
+    // Markup calls are appended for every mode, native included.
+    const plan = await buildGasPlan({
+      gas: { mode: "native", markup: { flatMarkupTokenAddress: USDC, projectMarkupBps: 30, projectTreasuryAddress: SAFE } },
+      chainId: 8453,
+      client: clientWithAllowance(0n),
+      safe: SAFE,
+      userCalls: [transfer(1_000_000n)],
+      quoteToken: async () => null,
+    });
+    expect(plan.calls.length).toBeGreaterThan(1);
+  });
+});

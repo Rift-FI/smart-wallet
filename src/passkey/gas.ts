@@ -89,7 +89,27 @@ export function parseGasSpec(raw: unknown): GasSpec {
     }
     return { mode: "token", token: getAddress(g.token), markup };
   }
-  throw new PasskeyError("VALIDATION_ERROR", 'gas.mode must be "sponsored" or "token"');
+  /**
+   * `native` was implemented but unreachable: the type existed, the relay
+   * handled it (no paymaster, so the Safe pays its own gas), and migration
+   * used it internally — but this parser rejected it, so no caller could
+   * ask for it.
+   *
+   * It is the right mode for sending the chain's own coin. Someone sending
+   * ETH holds ETH by definition, so the Safe can pay for itself; charging
+   * them in USDC instead requires a second balance they may not have, and
+   * sponsoring it means Rift pays for a transaction the user is perfectly
+   * able to fund.
+   *
+   * Exposing it costs Rift nothing and bypasses nothing: gas comes from the
+   * caller's own Safe, and buildMarkupCalls still applies the fee for every
+   * mode, native included.
+   */
+  if (g.mode === "native") return { mode: "native", markup };
+  throw new PasskeyError(
+    "VALIDATION_ERROR",
+    'gas.mode must be "sponsored", "token" or "native"'
+  );
 }
 
 const TRANSFER_ABI = parseAbi(["function transfer(address,uint256)"]);
