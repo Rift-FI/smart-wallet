@@ -87,7 +87,7 @@ router.post('/api/v2/prepare', checkRateLimit, async (req, res) => {
 
       console.log(`🔧 [v2] Preparing transfer on chain ${chainId}: ${amount} of ${tokenAddress} → ${recipient}`);
 
-      result = await paymasterCircuitBreaker.execute(() =>
+      result = await paymasterCircuitBreaker(chainId).execute(() =>
         prepareTransfer({
           ownerAddress,
           chainId,
@@ -114,7 +114,7 @@ router.post('/api/v2/prepare', checkRateLimit, async (req, res) => {
 
       console.log(`🔧 [v2] Preparing transaction on chain ${chainId}: ${calls.length} calls`);
 
-      result = await paymasterCircuitBreaker.execute(() =>
+      result = await paymasterCircuitBreaker(chainId).execute(() =>
         prepareTransaction({
           ownerAddress,
           chainId,
@@ -192,7 +192,7 @@ router.post('/api/v2/submit', checkRateLimit, async (req, res) => {
 
     console.log(`📤 [v2] Submitting signed UserOp on chain ${chainId}`);
 
-    const result = await paymasterCircuitBreaker.execute(() =>
+    const result = await paymasterCircuitBreaker(chainId).execute(() =>
       submitSignedUserOp({
         chainId,
         userOperation,

@@ -1,3 +1,4 @@
+import { PasskeyError } from "./passkey/errors";
 import { ethers } from "ethers";
 
 /**
@@ -176,7 +177,14 @@ export class CircuitBreaker {
   
   constructor(
     private maxFailures: number = 5,
-    private resetTimeoutMs: number = 60000
+    private resetTimeoutMs: number = 60000,
+    /**
+     * Which errors count toward opening. A caller's bad input, an empty
+     * balance or a chain that simply is not migrated is an answer, not an
+     * outage; counting those let ordinary refusals take the service down.
+     */
+    private countsAsOutage: (e: unknown) => boolean = () => true,
+    private label: string = "this network"
   ) {}
 
   async execute<T>(operation: () => Promise<T>): Promise<T> {
@@ -184,7 +192,7 @@ export class CircuitBreaker {
       if (Date.now() - this.lastFailureTime > this.resetTimeoutMs) {
         this.state = 'HALF_OPEN';
       } else {
-        throw new Error('Circuit breaker is OPEN - service unavailable');
+        throw new PasskeyError("SERVICE_BUSY", `Rift is briefly busy on ${this.label}. Try again in a few seconds.`);
       }
     }
 
@@ -193,7 +201,7 @@ export class CircuitBreaker {
       this.onSuccess();
       return result;
     } catch (error) {
-      this.onFailure();
+      if (this.countsAsOutage(error)) this.onFailure();
       throw error;
     }
   }

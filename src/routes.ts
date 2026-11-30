@@ -14,7 +14,7 @@ import {
   previewSessionRequest,
 } from './walletconnect';
 import { getChainConfig, getPublicClient, getRpcUrl, SUPPORTED_CHAINS_LIST } from './chainConfig';
-import { checkRateLimit, paymasterCircuitBreaker, rpcCircuitBreaker } from './rateLimit';
+import { checkRateLimit, circuitBreakerStates, paymasterCircuitBreaker, rpcCircuitBreaker } from './rateLimit';
 import { fail, gone, ok } from './http';
 import { getCapabilityTable } from './passkey/constants';
 import { PasskeyError } from './passkey/errors';
@@ -88,7 +88,7 @@ router.post('/api/v3/prepare', checkRateLimit, async (req, res) => {
   try {
     const b = req.body ?? {};
     const rpcUrl = optionalString(b.rpcUrl);
-    const out = await paymasterCircuitBreaker.execute(() =>
+    const out = await paymasterCircuitBreaker(b.chainId).execute(() =>
       prepareOperation({
         chainId: b.chainId,
         account: b.account,
@@ -180,7 +180,7 @@ router.post('/api/v3/migrate', checkRateLimit, async (req, res) => {
 router.post('/api/v3/owners', checkRateLimit, async (req, res) => {
   try {
     const b = req.body ?? {};
-    ok(res, { ...(await rpcCircuitBreaker.execute(() => getOwners(b.chainId, b.safe, optionalString(b.rpcUrl)))) });
+    ok(res, { ...(await rpcCircuitBreaker(b.chainId).execute(() => getOwners(b.chainId, b.safe, optionalString(b.rpcUrl)))) });
   } catch (e) {
     fail(res, e, '/api/v3/owners');
   }
@@ -207,7 +207,7 @@ router.post('/api/transaction/preview', checkRateLimit, async (req, res) => {
     if (b.account === undefined) {
       throw new PasskeyError('VALIDATION_ERROR', 'account (AccountRef) is required; key material is no longer accepted');
     }
-    const out = await paymasterCircuitBreaker.execute(() =>
+    const out = await paymasterCircuitBreaker(b.chainId).execute(() =>
       prepareOperation({ chainId: b.chainId, account: b.account, calls: b.calls, gas, purpose: b.purpose ?? 'transaction', ...(rpcUrl ? { rpcUrl } : {}) })
     );
     ok(res, {
@@ -248,7 +248,7 @@ router.post('/api/bridge/preview', checkRateLimit, async (req, res) => {
     const quote = await getAcrossQuote(sourceChainId, destChainId, tokenAddress, amountInWei.toString(), recipient);
     const bridgeCalls = buildBridgeCalls(quote, ref.address, recipient, tokenAddress, amountInWei, destChainId);
 
-    const out = await paymasterCircuitBreaker.execute(() =>
+    const out = await paymasterCircuitBreaker(sourceChainId).execute(() =>
       prepareOperation({
         chainId: sourceChainId,
         account: b.account,
@@ -323,7 +323,7 @@ router.post('/api/estimate-fee', checkRateLimit, async (req, res) => {
     if (!chainConfig?.bundlerUrl || !chainConfig.paymasterRPC) {
       throw new PasskeyError('CONFIGURATION_ERROR', `Missing bundler/paymaster env for chain ${chainId} (${chainConfig?.envPrefix})`);
     }
-    const result = await paymasterCircuitBreaker.execute(() =>
+    const result = await paymasterCircuitBreaker(chainId).execute(() =>
       estimateTransfer({
         chainId,
         rpcUrl: getRpcUrl(chainId, optionalString(b.rpcUrl)),
@@ -360,7 +360,7 @@ router.post('/api/bridge-quote', checkRateLimit, async (req, res) => {
     if (!chainConfig?.bundlerUrl || !chainConfig.paymasterRPC) {
       throw new PasskeyError('CONFIGURATION_ERROR', `Missing bundler/paymaster env for chain ${sourceChainId}`);
     }
-    const result = await paymasterCircuitBreaker.execute(() =>
+    const result = await paymasterCircuitBreaker(sourceChainId).execute(() =>
       estimateBridge({
         sourceChainId,
         destChainId,
@@ -521,8 +521,7 @@ router.get('/api/system/status', (_req, res) => {
     data: {
       timestamp: new Date().toISOString(),
       services: {
-        paymaster: paymasterCircuitBreaker.getState(),
-        rpc: rpcCircuitBreaker.getState(),
+        ...circuitBreakerStates(),
       },
       rateLimiting: {
         enabled: true,

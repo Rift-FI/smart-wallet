@@ -20,7 +20,8 @@ export type PasskeyErrorCode =
   | "NOT_AN_OWNER"
   | "CONFIGURATION_ERROR"
   | "PREPARE_FAILED"
-  | "SUBMIT_FAILED";
+  | "SUBMIT_FAILED"
+  | "SERVICE_BUSY";
 
 const DEFAULT_STATUS: Record<PasskeyErrorCode, number> = {
   VALIDATION_ERROR: 400,
@@ -40,6 +41,8 @@ const DEFAULT_STATUS: Record<PasskeyErrorCode, number> = {
   CONFIGURATION_ERROR: 500,
   PREPARE_FAILED: 400,
   SUBMIT_FAILED: 400,
+  // Transient and worth retrying, unlike every other code here.
+  SERVICE_BUSY: 503,
 };
 
 export class PasskeyError extends Error {
