@@ -231,9 +231,10 @@ export async function prepareOperation(input: PrepareInput): Promise<PrepareOutp
   // THE FIRST OP ON A CHAIN HAS TO DEPLOY THE ACCOUNT, and deployment is the
   // expensive part: estimateTransfer budgets 350k gas for a transfer from a
   // live account and 900k when it must be created first. Billing that to the
-  // user in-token is what stranded 3.11 USDT on Polygon -- every amount they
-  // could pick either fell under the deployment minimum or left too little
-  // behind to cover it, so no withdrawal existed that worked. Rift sponsors
+  // user in-token is what strands a balance only a little above the client's
+  // deployment minimum: every amount they can pick either falls under that
+  // minimum or leaves too little behind to cover the deploy, so no working
+  // withdrawal exists at all. Rift sponsors
   // the deploy instead. It costs cents on all five chains payouts come from,
   // it happens once per user per chain, and token mode resumes on the second
   // op once gas is only a transfer again.
