@@ -228,22 +228,58 @@ export async function prepareOperation(input: PrepareInput): Promise<PrepareOutp
     }
   }
 
-  const plan = await buildGasPlan({
-    gas,
-    chainId,
-    client,
-    safe: safe.address,
-    userCalls,
-    quoteToken: (token) => quoteTokenPaymaster(chainId, token),
-  });
+  // THE FIRST OP ON A CHAIN HAS TO DEPLOY THE ACCOUNT, and deployment is the
+  // expensive part: estimateTransfer budgets 350k gas for a transfer from a
+  // live account and 900k when it must be created first. Billing that to the
+  // user in-token is what stranded 3.11 USDT on Polygon -- every amount they
+  // could pick either fell under the deployment minimum or left too little
+  // behind to cover it, so no withdrawal existed that worked. Rift sponsors
+  // the deploy instead. It costs cents on all five chains payouts come from,
+  // it happens once per user per chain, and token mode resumes on the second
+  // op once gas is only a transfer again.
+  //
+  // Sponsored is ATTEMPTED, not assumed: there is no capability flag for the
+  // verifying paymaster and Celo already needs Rift's own ERC-20 paymaster
+  // because Pimlico will not do tokens there. So if sponsorship is refused we
+  // fall back to exactly the plan that was asked for, and no chain regresses.
+  const attempts: GasSpec[] =
+    gas.mode === "token" && !state.deployed
+      ? [{ mode: "sponsored", markup: gas.markup }, gas]
+      : [gas];
 
+  let plan!: Awaited<ReturnType<typeof buildGasPlan>>;
   let op;
-  try {
-    op = await prepareUserOp({ chainId, client, account: safe, gas, plan });
-  } catch (e: any) {
-    if (e instanceof PasskeyError) throw e;
-    throw new PasskeyError("PREPARE_FAILED", e?.details || e?.shortMessage || e?.message || "prepare failed");
+  for (let i = 0; i < attempts.length; i++) {
+    const attempt = attempts[i]!;
+    const isLast = i === attempts.length - 1;
+    try {
+      plan = await buildGasPlan({
+        gas: attempt,
+        chainId,
+        client,
+        safe: safe.address,
+        userCalls,
+        quoteToken: (token) => quoteTokenPaymaster(chainId, token),
+      });
+      op = await prepareUserOp({ chainId, client, account: safe, gas: attempt, plan });
+      if (attempt !== gas) {
+        console.log(`[v3/prepare] chain=${chainId} sender=${safe.address} sponsored the deploy op (token mode was requested)`);
+      }
+      break;
+    } catch (e: any) {
+      if (!isLast) {
+        console.warn(`[v3/prepare] chain=${chainId} sponsored deploy refused, falling back to token mode: ${e?.shortMessage || e?.message}`);
+        continue;
+      }
+      if (e instanceof PasskeyError) throw e;
+      throw new PasskeyError("PREPARE_FAILED", e?.details || e?.shortMessage || e?.message || "prepare failed");
+    }
   }
+
+  // Unreachable: the loop either breaks with `op` set or throws on its last
+  // attempt. Stated rather than asserted away, so a future edit to the loop
+  // cannot silently produce an undefined op.
+  if (!op) throw new PasskeyError("PREPARE_FAILED", "prepare produced no user operation");
 
   const hashToSign = computeSafeOpHash(op, chainId);
   const userOp = serialiseUserOp(op as any);

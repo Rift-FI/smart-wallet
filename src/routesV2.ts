@@ -7,11 +7,11 @@
 
 import { Router } from 'express';
 import { ethers } from 'ethers';
-import { createPublicClient, http } from 'viem';
+import { createPublicClient } from 'viem';
 import { toSafeSmartAccount } from 'permissionless/accounts';
 import { prepareTransfer, prepareTransaction, submitSignedUserOp } from './relay';
 import { getAcrossQuote, buildBridgeCalls } from './bridge';
-import { CHAINS, getChainConfig, SUPPORTED_CHAINS_LIST } from './chainConfig';
+import { CHAINS, getChainConfig, SUPPORTED_CHAINS_LIST, transportFor } from './chainConfig';
 import { checkRateLimit, paymasterCircuitBreaker } from './rateLimit';
 
 const router = Router();
@@ -294,7 +294,7 @@ router.post('/api/v2/bridge', checkRateLimit, async (req, res) => {
 
     // Compute smart wallet address from ownerAddress
     const publicClient = createPublicClient({
-      transport: http(rpcUrl),
+      transport: transportFor(sourceChainId, rpcUrl),
       chain: sourceChain
     });
 

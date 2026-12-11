@@ -22,7 +22,7 @@ import { toSafeSmartAccount } from "permissionless/accounts";
 import { createPimlicoClient } from "permissionless/clients/pimlico";
 import { createSmartAccountClient } from "permissionless";
 import { ethers } from "ethers";
-import { CHAINS } from "./chainConfig";
+import { CHAINS, transportFor } from "./chainConfig";
 import {
   isCeloChain,
   isCeloSupportedToken,
@@ -364,7 +364,7 @@ export async function prepareTransfer(params: {
   const chain = CHAINS[chainId as keyof typeof CHAINS];
   if (!chain) throw new Error(`Unsupported chain: ${chainId}`);
 
-  const publicClient = createPublicClient({ transport: http(rpcUrl), chain });
+  const publicClient = createPublicClient({ transport: transportFor(chainId, rpcUrl), chain });
   const dummyOwner = createDummyOwner(ownerAddress as Address);
 
   const smartAccount = await toSafeSmartAccount({
@@ -430,7 +430,7 @@ export async function prepareTransaction(params: {
   const chain = CHAINS[chainId as keyof typeof CHAINS];
   if (!chain) throw new Error(`Unsupported chain: ${chainId}`);
 
-  const publicClient = createPublicClient({ transport: http(rpcUrl), chain });
+  const publicClient = createPublicClient({ transport: transportFor(chainId, rpcUrl), chain });
   const dummyOwner = createDummyOwner(ownerAddress as Address);
 
   const smartAccount = await toSafeSmartAccount({

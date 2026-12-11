@@ -29,7 +29,7 @@ import {
   toPackedUserOperation,
 } from "viem/account-abstraction";
 import { privateKeyToAccount } from "viem/accounts";
-import { getChain, getChainConfig, getRpcUrl } from "../chainConfig";
+import { getChain, getChainConfig, transportFor } from "../chainConfig";
 import { createCeloPaymasterMiddleware } from "../celo-paymaster";
 import { PasskeyError } from "./errors";
 import type { SafeAccount } from "./account";
@@ -217,7 +217,7 @@ export async function submitUserOp(params: {
     const wallet = createWalletClient({
       account: relayer,
       chain: getChain(chainId),
-      transport: http(getRpcUrl(chainId, params.rpcUrl)),
+      transport: transportFor(chainId, params.rpcUrl),
     });
     let txHash: Hex;
     try {

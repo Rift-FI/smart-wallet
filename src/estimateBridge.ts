@@ -28,7 +28,7 @@ import {
   parseAbi,
 } from "viem";
 import { entryPoint07Address, EntryPointVersion } from "viem/account-abstraction";
-import { CHAINS } from "./chainConfig";
+import { CHAINS, transportFor } from "./chainConfig";
 import { estimationAccount } from "./passkey/account";
 import { getAcrossQuote, buildBridgeCalls, type BridgeQuoteResponse } from "./bridge";
 import { buildPaymasterApproveCalls } from "./paymasterApprove";
@@ -123,7 +123,7 @@ export async function estimateBridge(
     }
 
     const publicClient = createPublicClient({
-      transport: http(args.rpcUrl),
+      transport: transportFor(args.sourceChainId, args.rpcUrl),
       chain: sourceChain,
     });
 

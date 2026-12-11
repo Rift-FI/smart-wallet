@@ -8,7 +8,7 @@
  *   <PREFIX>_PAYMASTER_RPC  – Pimlico paymaster (sponsorship + ERC-20 quotes)
  */
 
-import { createPublicClient, http, type Chain, type PublicClient } from "viem";
+import { createPublicClient, fallback, http, type Chain, type PublicClient, type Transport } from "viem";
 import { arbitrum, avalanche, base, berachain, bsc, celo, mainnet, polygon } from "viem/chains";
 
 export const CHAINS: Record<number, Chain> = {
@@ -81,9 +81,53 @@ export function getChainConfig(
   };
 }
 
+/**
+ * Extra nodes tried, in order, when the primary does not answer.
+ *
+ * Every entry was checked against eth_chainId, eth_getCode, eth_call,
+ * eth_feeHistory and eth_getBlockByNumber before being listed. Endpoints that
+ * answer some of those and not others are WORSE than no backup, because the
+ * fallback moves on only after a failure: rpc.flashbots.net (no eth_call),
+ * celo.drpc.org (no eth_feeHistory), bsc.drpc.org, *.meowrpc.com and
+ * blockpi's public endpoint were all rejected on that basis, not on taste.
+ * Re-run the check before adding to this list.
+ */
+export const BACKUP_RPC_URLS: Record<number, string[]> = {
+  1: ["https://eth.drpc.org"],
+  8453: ["https://base-rpc.publicnode.com", "https://base.drpc.org"],
+  137: ["https://polygon.drpc.org", "https://polygon.publicnode.com"],
+  42220: ["https://celo-rpc.publicnode.com"],
+  42161: ["https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.drpc.org"],
+  43114: ["https://avalanche-c-chain-rpc.publicnode.com", "https://avalanche.drpc.org"],
+  56: ["https://bsc-rpc.publicnode.com"],
+  80094: ["https://berachain-rpc.publicnode.com"],
+};
+
+/**
+ * The transport for a chain: preferred URL first (explicit override, else
+ * <PREFIX>_RPC_URL, else the public default), then the verified backups.
+ *
+ * This exists because one url per chain and no fallback is how a dead
+ * provider stranded a user's funds. polygon-rpc.com started answering 403
+ * and every estimate and send on Polygon failed with viem's bare "HTTP
+ * request failed" -- nothing retried, nothing else was tried, and the money
+ * could not move. Order is preserved (`rank: false` is viem's default), so
+ * the configured node still gets every request first and the backups only
+ * see traffic when it fails.
+ */
+export function transportFor(chainId: number, rpcUrl?: string): Transport {
+  const primary = getRpcUrl(chainId, rpcUrl);
+  const urls = [primary, ...(BACKUP_RPC_URLS[chainId] ?? [])].filter(
+    (u, i, all) => !!u && all.indexOf(u) === i
+  );
+  if (urls.length === 0) return http();
+  if (urls.length === 1) return http(urls[0]);
+  return fallback(urls.map((u) => http(u)));
+}
+
 export function getPublicClient(chainId: number, rpcUrl?: string): PublicClient {
   return createPublicClient({
     chain: getChain(chainId),
-    transport: http(getRpcUrl(chainId, rpcUrl)),
+    transport: transportFor(chainId, rpcUrl),
   }) as PublicClient;
 }

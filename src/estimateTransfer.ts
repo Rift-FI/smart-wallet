@@ -31,7 +31,7 @@ import {
   parseAbi,
 } from "viem";
 import { entryPoint07Address, EntryPointVersion } from "viem/account-abstraction";
-import { CHAINS } from "./chainConfig";
+import { CHAINS, transportFor } from "./chainConfig";
 import { estimationAccount } from "./passkey/account";
 import {
   isCeloChain,
@@ -134,7 +134,7 @@ export async function estimateTransfer(
     }
 
     const publicClient = createPublicClient({
-      transport: http(args.rpcUrl),
+      transport: transportFor(args.chainId, args.rpcUrl),
       chain,
     });
 
