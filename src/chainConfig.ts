@@ -33,10 +33,15 @@ export const CHAIN_ENV_PREFIX: Record<number, string> = {
   80094: "BERACHAIN",
 };
 
+// Public fallbacks, used only when <PREFIX>_RPC_URL is unset. Keep these
+// alive: a dead default here is silent, because the only symptom downstream
+// is viem's "HTTP request failed". polygon-rpc.com (403 "tenant disabled")
+// and eth.llamarpc.com (HTTP 525) both died in service and stranded funds on
+// Polygon, so these match the publicnode hosts the backend already uses.
 export const DEFAULT_RPC_URLS: Record<number, string> = {
-  1: "https://eth.llamarpc.com",
+  1: "https://ethereum-rpc.publicnode.com",
   8453: "https://mainnet.base.org",
-  137: "https://polygon-rpc.com",
+  137: "https://polygon-bor-rpc.publicnode.com",
   42220: "https://forno.celo.org",
   42161: "https://arb1.arbitrum.io/rpc",
   43114: "https://api.avax.network/ext/bc/C/rpc",
