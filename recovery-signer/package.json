@@ -1,0 +1,23 @@
+{
+  "name": "rift-recovery-signer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Holds the RiftRecoveryGuardian proposer key. Proposes, executes and finalizes wallet recoveries for the Rift backend. Nothing else.",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "type-check": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "viem": "2.37.6"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^20.11.0",
+    "typescript": "^5.4.0",
+    "vitest": "^4.0.0"
+  }
+}
