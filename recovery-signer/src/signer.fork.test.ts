@@ -36,6 +36,10 @@ const SAFE_L2 = getAddress("0x29fcB43b46531BcA003ddC8FCB67FFE91900C762");
 const PROXY_FACTORY = getAddress("0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67");
 // anvil's well-known dev key #0: test-only.
 const TEST_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80" as Hex;
+// anvil's dev key #1: test-only sentinel.
+const SENTINEL_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d" as Hex;
+// Nothing listens here: every sponsored send fails, so the fallback path runs.
+const DEAD_BUNDLER = "http://127.0.0.1:1";
 const TOKEN = "t".repeat(40);
 
 async function anvilUp(): Promise<boolean> {
@@ -52,6 +56,9 @@ describe.skipIf(!up)("recovery signer on a Base fork", () => {
   const pc = createPublicClient({ chain: base, transport: http(RPC) });
   const tc = createTestClient({ chain: base, mode: "anvil", transport: http(RPC) });
   const proposer = privateKeyToAccount(TEST_KEY).address;
+  const sentinel = privateKeyToAccount(SENTINEL_KEY).address;
+  const env = (guardian: Address) =>
+    ({ PROPOSER_PRIVATE_KEY: TEST_KEY, SENTINEL_PRIVATE_KEY: SENTINEL_KEY, GUARDIAN_ADDRESS: guardian, RECOVERY_CHAINS: "8453", RPC_URL_8453: RPC, BASE_BUNDLER_URL: DEAD_BUNDLER }) as any;
   let guardian: Address;
   let safe: Address;
   let url: string;
@@ -83,13 +90,18 @@ describe.skipIf(!up)("recovery signer on a Base fork", () => {
   };
 
   beforeAll(async () => {
+    // Role holders as in production: each key AND its Safe.
+    const probe = new RecoverySigner(loadConfig(env(SRM)));
+    const p = await probe.roleAddresses("proposer", 8453);
+    const sn = await probe.roleAddresses("sentinel", 8453);
     const art = JSON.parse(readFileSync(path.join(__dirname, "../../contracts/out/RiftRecoveryGuardian.sol/RiftRecoveryGuardian.json"), "utf8"));
     const args = encodeAbiParameters(
       [{ type: "address" }, { type: "uint48" }, { type: "address" }, { type: "uint256" }, { type: "uint256" }, { type: "address[]" }, { type: "address[]" }],
-      [getAddress("0x00000000000000000000000000000000000a11CE"), 259200, SRM, 43200n, 10n, [proposer], []]
+      [getAddress("0x00000000000000000000000000000000000a11CE"), 259200, SRM, 43200n, 10n, [p.safe, p.key], [sn.safe, sn.key]]
     );
     guardian = (await sendAs(getAddress("0x000000000000000000000000000000000000dE91"), undefined, (art.bytecode.object + args.slice(2)) as Hex))!;
     await tc.setBalance({ address: proposer, value: parseEther("5") });
+    await tc.setBalance({ address: sentinel, value: parseEther("5") });
 
     // A Safe owned by the shared signer with recovery switched on (as its passkey op would).
     const setup = encodeFunctionData({
@@ -115,9 +127,7 @@ describe.skipIf(!up)("recovery signer on a Base fork", () => {
     await sendAs(safe, safe, encodeFunctionData({ abi: [{ type: "function", name: "enableModule", stateMutability: "nonpayable", inputs: [{ type: "address" }], outputs: [] }], functionName: "enableModule", args: [SRM] }));
     await sendAs(safe, SRM, encodeFunctionData({ abi: [{ type: "function", name: "addGuardianWithThreshold", stateMutability: "nonpayable", inputs: [{ type: "address" }, { type: "uint256" }], outputs: [] }], functionName: "addGuardianWithThreshold", args: [guardian, 1n] }));
 
-    const signer = new RecoverySigner(
-      loadConfig({ PROPOSER_PRIVATE_KEY: TEST_KEY, GUARDIAN_ADDRESS: guardian, RECOVERY_CHAINS: "8453", RPC_URL_8453: RPC } as any)
-    );
+    const signer = new RecoverySigner(loadConfig(env(guardian)));
     const server = createApp(signer, TOKEN).listen(0);
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     close = () => server.close();
@@ -142,9 +152,39 @@ describe.skipIf(!up)("recovery signer on a Base fork", () => {
     expect(chain.body.error).toBe("UNSUPPORTED_CHAIN");
   });
 
+  it("sentinel vetoes a proposal (sponsored send fails → plain transaction from the key)", async () => {
+    const caseId = keccak256(toHex("signer-veto-case"));
+    const passkey = { x: BigInt(keccak256(toHex(`vx-${Date.now()}`))).toString(), y: BigInt(keccak256(toHex(`vy-${Date.now()}`))).toString() };
+    const p = await call("POST", "/v1/propose", { chainId: 8453, caseId, wallet: safe, passkey });
+    expect(p.body.data.status).toBe("proposed");
+    const v = await call("POST", "/v1/veto", { chainId: 8453, caseId });
+    expect(v.status).toBe(200);
+    expect(v.body.data.status).toBe("vetoed");
+    expect(v.body.data.vetoTx).toMatch(/^0x/);
+    const again = await call("POST", "/v1/veto", { chainId: 8453, caseId });
+    expect(again.body.data.vetoTx).toBeNull();
+    await warp(43200);
+    const ex = await call("POST", "/v1/execute", { chainId: 8453, caseId, newOwners: [p.body.data.newOwners[0]] });
+    expect(ex.body.error).toBe("NOT_PROPOSED");
+  }, 180_000);
+
+  it("pause: no gas anywhere → RELAY_UNAVAILABLE; with gas on the key it pauses", async () => {
+    await tc.setBalance({ address: sentinel, value: 0n });
+    const dry = await call("POST", "/v1/pause", { chainId: 8453 });
+    expect(dry.status).toBe(503);
+    expect(dry.body.error).toBe("RELAY_UNAVAILABLE");
+    await tc.setBalance({ address: sentinel, value: parseEther("1") });
+    const ok = await call("POST", "/v1/pause", { chainId: 8453 });
+    expect(ok.body.data.paused).toBe(true);
+    const blocked = await call("POST", "/v1/propose", { chainId: 8453, caseId: keccak256(toHex("while-paused")), wallet: safe, passkey: { x: "5", y: "6" } });
+    expect(blocked.body.error).toBe("TX_REVERTED");
+    // Admin unpauses (here: impersonated) so the next test runs.
+    await sendAs(getAddress("0x00000000000000000000000000000000000a11CE"), guardian, encodeFunctionData({ abi: [{ type: "function", name: "unpause", stateMutability: "nonpayable", inputs: [], outputs: [] }], functionName: "unpause" }));
+  }, 180_000);
+
   it("propose (deploys the passkey proxy) → execute after 12h → finalize after 3 days hands the Safe over", async () => {
     const caseId = keccak256(toHex("signer-case-1"));
-    const passkey = { x: BigInt(keccak256(toHex("px"))).toString(), y: BigInt(keccak256(toHex("py"))).toString() };
+    const passkey = { x: BigInt(keccak256(toHex(`px-${Date.now()}`))).toString(), y: BigInt(keccak256(toHex(`py-${Date.now()}`))).toString() };
 
     const p = await call("POST", "/v1/propose", { chainId: 8453, caseId, wallet: safe, passkey });
     expect(p.status).toBe(200);

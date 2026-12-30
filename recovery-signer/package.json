@@ -12,6 +12,8 @@
   },
   "dependencies": {
     "express": "^4.21.2",
+    "permissionless": "^0.2.57",
+    "tslib": "^2.9.1",
     "viem": "2.37.6"
   },
   "devDependencies": {

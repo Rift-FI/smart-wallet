@@ -6,9 +6,11 @@
  *   POST /v1/propose   { chainId, caseId, wallet, passkey: { x, y } }
  *   POST /v1/execute   { chainId, caseId, newOwners }
  *   POST /v1/finalize  { chainId, wallet }
+ *   POST /v1/veto      { chainId, caseId }   (sentinel)
+ *   POST /v1/pause     { chainId }           (sentinel)
  *   GET  /v1/proposal/:chainId/:caseId
  *   GET  /v1/state/:chainId/:wallet
- *   GET  /health       proposer address, per-chain balance (no auth, nothing secret)
+ *   GET  /health       role addresses, per-chain guardian/paused/gas state (no auth, nothing secret)
  */
 
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -107,6 +109,26 @@ export function createApp(signer: RecoverySigner, token: string) {
     })
   );
 
+  app.post(
+    "/v1/veto",
+    route(async (req) => {
+      const b = req.body ?? {};
+      const out = await signer.veto({ chainId: signer.chain(b.chainId), caseId: bytes32(b.caseId, "caseId") });
+      console.log(`[recovery-signer] veto chain=${b.chainId} case=${String(b.caseId).slice(0, 10)}… status=${out.status}`);
+      return out;
+    })
+  );
+
+  app.post(
+    "/v1/pause",
+    route(async (req) => {
+      const b = req.body ?? {};
+      const out = await signer.pause({ chainId: signer.chain(b.chainId) });
+      console.log(`[recovery-signer] pause chain=${b.chainId} paused=${out.paused}`);
+      return out;
+    })
+  );
+
   app.get(
     "/v1/proposal/:chainId/:caseId",
     route(async (req) => signer.proposal(signer.chain(req.params.chainId), bytes32(req.params.caseId, "caseId")))
@@ -126,6 +148,8 @@ if (require.main === module) {
   const app = createApp(signer, process.env.RECOVERY_SIGNER_TOKEN || "");
   const port = Number(process.env.PORT || 8080);
   app.listen(port, () => {
-    console.log(`[recovery-signer] listening on ${port}; proposer=${signer.address} guardian=${cfg.guardian} chains=${[...cfg.allowedChains].join(",")}`);
+    console.log(
+      `[recovery-signer] listening on ${port}; proposerKey=${signer.address} sentinel=${signer.hasRole("sentinel") ? "yes" : "NO"} gas=${signer.gasMode} guardian=${cfg.guardian} chains=${[...cfg.allowedChains].join(",")}`
+    );
   });
 }
