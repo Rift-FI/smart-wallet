@@ -22,6 +22,7 @@ import { addressOnlyOwner, buildLegacySafe, parseAccountRef, parseAddress, parse
 import {
   assertChain,
   getOwners,
+  getRecoveryStatus,
   passkeyNativeAddress,
   passkeyProxyAddress,
   prepareMessage,
@@ -183,6 +184,16 @@ router.post('/api/v3/owners', checkRateLimit, async (req, res) => {
     ok(res, { ...(await rpcCircuitBreaker(b.chainId).execute(() => getOwners(b.chainId, b.safe, optionalString(b.rpcUrl)))) });
   } catch (e) {
     fail(res, e, '/api/v3/owners');
+  }
+});
+
+// { chainId, safe } → recovery status (module, guardian, pending recovery)
+router.post('/api/v3/recovery/status', checkRateLimit, async (req, res) => {
+  try {
+    const b = req.body ?? {};
+    ok(res, { ...(await rpcCircuitBreaker(b.chainId).execute(() => getRecoveryStatus(b.chainId, b.safe, optionalString(b.rpcUrl)))) });
+  } catch (e) {
+    fail(res, e, '/api/v3/recovery/status');
   }
 });
 

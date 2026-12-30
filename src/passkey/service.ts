@@ -29,6 +29,14 @@ import {
 } from "./constants";
 import { PasskeyError } from "./errors";
 import {
+  buildCancelRecoveryCall,
+  buildEnableRecoveryCalls,
+  readRecoveryStatus,
+  recoverySupportedOn,
+  requireRecoveryConfig,
+  type RecoveryStatus,
+} from "./recovery";
+import {
   assertCapability,
   buildAddPasskeyCalls,
   buildRemoveOwnerCall,
@@ -120,11 +128,19 @@ export async function getOwners(chainIdRaw: unknown, safeRaw: unknown, rpcUrl?: 
   return readOwnerState(getPublicClient(chainId, rpcUrl), safe);
 }
 
+export async function getRecoveryStatus(chainIdRaw: unknown, safeRaw: unknown, rpcUrl?: string): Promise<RecoveryStatus> {
+  const chainId = assertChain(chainIdRaw);
+  const safe = parseAddress(safeRaw, "safe");
+  return readRecoveryStatus(getPublicClient(chainId, rpcUrl), chainId, safe);
+}
+
 // ─── Intents (convenience call builders) ─────────────────────────────
 
 export type Intent =
   | { type: "add_passkey"; passkey: PasskeyCoords }
-  | { type: "remove_passkey"; owner?: Address; passkey?: PasskeyCoords };
+  | { type: "remove_passkey"; owner?: Address; passkey?: PasskeyCoords }
+  | { type: "enable_recovery" }
+  | { type: "cancel_recovery" };
 
 export function parseIntent(raw: unknown): Intent | null {
   if (raw === undefined || raw === null) return null;
@@ -134,7 +150,12 @@ export function parseIntent(raw: unknown): Intent | null {
     if (r.owner !== undefined) return { type: "remove_passkey", owner: parseAddress(r.owner, "intent.owner") };
     return { type: "remove_passkey", passkey: parseCoords(r.passkey, "intent.passkey") };
   }
-  throw new PasskeyError("VALIDATION_ERROR", 'intent.type must be "add_passkey" or "remove_passkey"');
+  if (r.type === "enable_recovery") return { type: "enable_recovery" };
+  if (r.type === "cancel_recovery") return { type: "cancel_recovery" };
+  throw new PasskeyError(
+    "VALIDATION_ERROR",
+    'intent.type must be "add_passkey", "remove_passkey", "enable_recovery" or "cancel_recovery"'
+  );
 }
 
 async function intentCalls(
@@ -144,6 +165,19 @@ async function intentCalls(
   state: OwnerState,
   intent: Intent
 ): Promise<RawCall[]> {
+  if (intent.type === "enable_recovery" || intent.type === "cancel_recovery") {
+    const cfg = requireRecoveryConfig();
+    if (!(await recoverySupportedOn(client, chainId, cfg))) {
+      throw new PasskeyError("RECOVERY_UNSUPPORTED_ON_CHAIN", `wallet recovery isn't available on chain ${chainId}`, { chainId });
+    }
+    if (intent.type === "cancel_recovery") {
+      if (!state.deployed) throw new PasskeyError("VALIDATION_ERROR", "nothing to cancel: the Safe isn't deployed on this chain");
+      return [buildCancelRecoveryCall(cfg)];
+    }
+    // Undeployed: both calls run inside the deploy op, right after setup.
+    const current = state.deployed ? await readRecoveryStatus(client, chainId, safe) : undefined;
+    return buildEnableRecoveryCalls(safe, cfg, current);
+  }
   if (!state.deployed) {
     throw new PasskeyError("VALIDATION_ERROR", "owner changes need a deployed Safe; undeployed chains pick passkeys up at deploy/migration");
   }
