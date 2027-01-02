@@ -23,9 +23,11 @@ import { createPimlicoClient } from "permissionless/clients/pimlico";
 import {
   createPublicClient,
   createWalletClient,
+  encodeAbiParameters,
   encodeFunctionData,
   getAddress,
   http,
+  keccak256,
   isAddress,
   isHex,
   type Address,
@@ -192,6 +194,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     allowedChains: allowed,
     gasMode,
   };
+}
+
+/** What RiftRecoveryGuardian stores: keccak256(abi.encode(newOwners)). */
+export function ownersHash(owners: Address[]): Hex {
+  return keccak256(encodeAbiParameters([{ type: "address[]" }], [owners]));
 }
 
 function errMessage(e: any): string {
@@ -369,7 +376,7 @@ export class RecoverySigner {
       functionName: "proposalOf",
       args: [caseId],
     })) as { wallet: Address; readyAt: bigint; status: number; ownersHash: Hex };
-    return { wallet: getAddress(p.wallet), readyAt: Number(p.readyAt), status: STATUS[p.status] ?? "unknown" };
+    return { wallet: getAddress(p.wallet), readyAt: Number(p.readyAt), status: STATUS[p.status] ?? "unknown", ownersHash: p.ownersHash };
   }
 
   async proxyFor(chainId: number, x: bigint, y: bigint): Promise<Address> {
@@ -390,6 +397,11 @@ export class RecoverySigner {
     const existing = await this.proposal(chainId, caseId);
     if (existing.status !== "none") {
       if (existing.wallet !== wallet) throw new SignerError("CASE_CONFLICT", "caseId already used for another wallet", 409);
+      // Never answer with an owner the proposal on-chain does not carry:
+      // executing it with a different one can only revert.
+      if (existing.ownersHash.toLowerCase() !== ownersHash([proxy])) {
+        throw new SignerError("CASE_CONFLICT", "caseId already proposed with a different passkey", 409);
+      }
       return { ...existing, newOwners: [proxy], proposeTx: null as Hex | null, proxyTx: null as Hex | null };
     }
 

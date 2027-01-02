@@ -197,6 +197,11 @@ describe.skipIf(!up)("recovery signer on a Base fork", () => {
     const again = await call("POST", "/v1/propose", { chainId: 8453, caseId, wallet: safe, passkey });
     expect(again.body.data.proposeTx).toBeNull();
 
+    // A different passkey for the same case is refused, never answered with an owner the chain doesn't hold.
+    const other = await call("POST", "/v1/propose", { chainId: 8453, caseId, wallet: safe, passkey: { x: "7", y: "8" } });
+    expect(other.status).toBe(409);
+    expect(other.body.error).toBe("CASE_CONFLICT");
+
     const early = await call("POST", "/v1/execute", { chainId: 8453, caseId, newOwners: [proxy] });
     expect(early.body.error).toBe("NOT_READY");
 
